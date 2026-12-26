@@ -1,34 +1,13 @@
 {
  "format": 1,
- "mods": [
+ "mods": [],
+ "pulled": [
   {
    "id": "double-jump-test",
    "title": "Double jump test",
-   "summary": "You jump twice as high.",
-   "how": "F6",
-   "version": 1,
-   "license": "MIT",
-   "game": {
-    "name": "Schedule I",
-    "appid": 3164500
-   },
-   "loader": {
-    "name": "MelonLoader",
-    "version": "0.7.3.0"
-   },
-   "ai": "Claude",
-   "owner": "leo45345236",
    "owner_id": 243845824,
-   "approved": "2026-12-26",
-   "issue": 2,
-   "file": "mods/double-jump-test/1.zip",
-   "size": 4315,
-   "sha256": "f8543128af43025ad7a759f74977b8c799a39d4c0f706d25cf9d978fed5dab9d",
-   "hints": [],
-   "files": [
-    "Mods/DoubleJump.dll"
-   ]
+   "version": 1,
+   "date": "2026-12-26"
   }
- ],
- "pulled": []
+ ]
 }
