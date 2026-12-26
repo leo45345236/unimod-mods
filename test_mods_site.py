@@ -96,6 +96,22 @@ class T(unittest.TestCase):
         with mock.patch.dict("os.environ", {"GITHUB_EVENT_PATH": str(event), "GITHUB_REPOSITORY": "a/b", "GITHUB_TOKEN": "x"}), mock.patch.object(site, "approve") as go, self.assertRaises(SystemExit): site.main()
         go.assert_not_called()
 
+    def test_an_error_is_told(self):
+        self.api.send(1, ANNA, pack())
+        def broken(files): raise RuntimeError("scanner")
+        with self.assertRaises(RuntimeError): site.tell(self.api, 1, lambda: site.check(self.api, self.api.issues[1], broken))
+        self.assertIn("not the fault of your file", self.api.last(1)); self.approve(1); self.assertEqual(self.online(), {})
+
+    def test_login_only_when_needed_and_never_handed_on(self):
+        with mock.patch.dict("os.environ", {"GITHUB_REPOSITORY": "a/b", "GITHUB_TOKEN": "secret"}): api = site.Api()
+        asked = []
+        def urlopen(ask, timeout):
+            asked.append((ask.get_header("Authorization"), ask.unredirected_hdrs.get("Authorization")))
+            if len(asked) == 1: raise site.urllib.error.HTTPError("u", 404, "", {}, None)
+            return io.BytesIO(b"zip")
+        with mock.patch.object(site.urllib.request, "urlopen", urlopen): self.assertEqual(api.download(URL.format(1)), b"zip")
+        self.assertEqual(asked[0], (None, None)); self.assertEqual(asked[1][1], "Bearer secret")
+
     def test_push_after_someone_else(self):
         run = lambda *a, cwd: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)
         up, mine, other = self.d / "up.git", self.d / "mine", self.d / "other"; run("init", "--bare", "-b", "main", str(up), cwd=self.d); run("clone", str(up), str(mine), cwd=self.d)

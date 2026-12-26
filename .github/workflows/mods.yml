@@ -3,10 +3,15 @@ name: Mods
 on:
   issues:
     types: [opened, edited, labeled]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Number of the issue to check again
+        required: true
 permissions: {}
 jobs:
   check:
-    if: github.event.action != 'labeled' && github.event.issue.state == 'open' && startsWith(github.event.issue.title, '[Mod]') && github.event.sender.type == 'User'
+    if: github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && github.event.issue.state == 'open' && startsWith(github.event.issue.title, '[Mod]') && github.event.sender.type == 'User')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -21,7 +26,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
   decide:
-    if: github.event.action == 'labeled' && github.event.sender.login == github.repository_owner && contains(fromJSON('["approved", "pulled", "rejected"]'), github.event.label.name)
+    if: github.event_name == 'issues' && github.event.action == 'labeled' && github.event.sender.login == github.repository_owner && contains(fromJSON('["approved", "pulled", "rejected"]'), github.event.label.name)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

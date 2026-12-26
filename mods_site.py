@@ -1,6 +1,6 @@
 """Runs on GitHub: checks mods that were sent in as an issue, and publishes the ones the owner approved.
 It reads packages and never runs anything from them. Text from strangers never reaches a shell."""
-import hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request
+import hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 import package
 
@@ -31,8 +31,16 @@ class Api:
         raise package.Bad("Too many comments.")
 
     def download(self, url):
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "unimod-mods"}), timeout=120) as f:
-            return f.read(package.MAX_ZIP + 1)
+        for login in ({}, {"Authorization": "Bearer " + self.token}):        # the login is only needed while this page is private
+            ask = urllib.request.Request(url, headers={"User-Agent": "unimod-mods"})
+            for k, v in login.items():
+                ask.add_unredirected_header(k, v)                             # never handed on to another address
+            try:
+                with urllib.request.urlopen(ask, timeout=120) as f:
+                    return f.read(package.MAX_ZIP + 1)
+            except urllib.error.HTTPError as e:
+                if e.code not in (401, 403, 404) or login:
+                    raise
 
 
 def plain(text):
@@ -209,14 +217,26 @@ def reject(api, number):
     api("PATCH", f"issues/{number}", {"state": "closed", "state_reason": "not_planned"})
 
 
+def tell(api, number, action):
+    """Nobody should wait for an answer that never comes."""
+    try:
+        action()
+    except Exception:
+        api("POST", f"issues/{number}/comments", {"body": "Something went wrong on this side, so this could not be finished. It is not the fault of your file. The owner of this page can see the error and start it again."})
+        raise
+
+
 def main():
     event, api, today = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text("utf-8")), Api(), time.strftime("%Y-%m-%d")
+    if "inputs" in event:                                # the owner started the check again by hand
+        number = int(event["inputs"]["number"])
+        return tell(api, number, lambda: check(api, api("GET", f"issues/{number}")))
     number = event["issue"]["number"]
     if event["action"] != "labeled":
-        return check(api, event["issue"])
+        return tell(api, number, lambda: check(api, event["issue"]))
     if event["sender"]["login"] != event["repository"]["owner"]["login"]:
         raise SystemExit("Only the owner decides.")
-    {"approved": lambda: approve(api, number, today), "pulled": lambda: pull(api, number, today), "rejected": lambda: reject(api, number)}[event["label"]["name"]]()
+    tell(api, number, {"approved": lambda: approve(api, number, today), "pulled": lambda: pull(api, number, today), "rejected": lambda: reject(api, number)}[event["label"]["name"]])
 
 
 if __name__ == "__main__":
