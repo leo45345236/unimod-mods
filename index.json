@@ -1,5 +1,34 @@
 {
  "format": 1,
- "mods": [],
+ "mods": [
+  {
+   "id": "double-jump-height-f6",
+   "title": "Double jump height (F6)",
+   "summary": "You jump twice as high. Press F6 to turn it off or on.",
+   "how": "Load your save and jump as usual. F6 toggles the higher jump; a short message at the top shows ON or OFF. To use another key, change ToggleKey in UserData\\MelonPreferences.cfg.",
+   "version": 2,
+   "license": "MIT",
+   "game": {
+    "name": "Schedule I",
+    "appid": 3164500
+   },
+   "loader": {
+    "name": "MelonLoader",
+    "version": "0.7.3.0"
+   },
+   "ai": "Claude",
+   "owner": "leo45345236",
+   "owner_id": 243845824,
+   "approved": "2026-12-26",
+   "issue": 4,
+   "file": "mods/double-jump-height-f6/2.zip",
+   "size": 6626,
+   "sha256": "36b0b9bc5d3e33fa6c6ac28342ee85cf8ff0f9aab60b70823483c7c14ddf6665",
+   "hints": [],
+   "files": [
+    "Mods/DoubleJump.dll"
+   ]
+  }
+ ],
  "pulled": []
 }
