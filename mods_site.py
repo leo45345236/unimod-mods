@@ -1,11 +1,13 @@
 """Runs on GitHub: checks mods that were sent in as an issue, and publishes the ones the owner approved.
 It reads packages and never runs anything from them. Text from strangers never reaches a shell."""
-import hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, binascii, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 import package
 
 HERE = Path(__file__).resolve().parent
 FILE = re.compile(r"https://github\.com/user-attachments/files/\d+/[A-Za-z0-9._-]+\.zip")
+PART = re.compile(r"<!-- unimod-file (\d{1,2})/(\d{1,2})\r?\n([A-Za-z0-9+/=]+)\r?\n-->")      # how the app sends a small file
+REMOVE = re.compile(r"<!-- unimod-remove ([a-z0-9-]{1,60}) -->")
 MARK = re.compile(r"<!-- unimod (\{[^\n]*\}) -->\Z")
 BOT = "github-actions[bot]"
 
@@ -54,6 +56,23 @@ def attached(body):
     if len(urls) != 1:
         raise package.Bad("There is no zip file in the text yet. Edit it and drag the file in." if not urls else "There is more than one zip file. Send only one.")
     return urls[0]
+
+
+def received(api, issue):
+    """The file of an issue: dragged in, or sent by the app as text in the issue and its comments."""
+    own = [issue["body"] or ""] + [c["body"] or "" for c in api.comments(issue["number"]) if c["user"].get("id") == issue["user"]["id"]]
+    parts = [m for text in own for m in PART.findall(text)]
+    if not parts:
+        return api.download(attached(issue["body"]))
+    if FILE.search(own[0]):
+        raise package.Bad("There is more than one file. Send only one.")
+    count = int(parts[0][1])
+    if [(int(i), int(n)) for i, n, _ in parts] != [(i + 1, count) for i in range(count)]:
+        raise package.Bad("A part of the file is missing. Please send the mod again.")
+    try:
+        return base64.b64decode("".join(p[2] for p in parts), validate=True)
+    except binascii.Error:
+        raise package.Bad("The file arrived damaged. Please send the mod again.") from None
 
 
 def passed(comments):
@@ -117,7 +136,7 @@ def check(api, issue, scanner=scan):
     number, before = issue["number"], passed(api.comments(issue["number"]))
     say = lambda text: api("POST", f"issues/{number}/comments", {"body": text})
     try:
-        data = api.download(attached(issue["body"]))
+        data = received(api, issue)
         sha = hashlib.sha256(data).hexdigest()
         if before:
             if before["sha256"] != sha:
@@ -167,7 +186,7 @@ def approve(api, number, today, push=push):
     try:
         if issue["state"] != "open" or not fine:
             raise package.Bad("This mod has not passed the checks.")
-        data = api.download(attached(issue["body"]))
+        data = received(api, issue)
         if hashlib.sha256(data).hexdigest() != fine["sha256"]:
             raise package.Bad("The file is not the one that was checked.")
         files, info, hints = package.check(data)
@@ -194,6 +213,28 @@ def approve(api, number, today, push=push):
     api("PATCH", f"issues/{number}", {"state": "closed", "state_reason": "completed"})
 
 
+def take_down(now, today, by_author, push):
+    def change():
+        index = load()
+        index["mods"] = [m for m in index["mods"] if m["id"] != now["id"]]
+        index["pulled"] = [p for p in index["pulled"] if p["id"] != now["id"]] + [{"id": now["id"], "title": now["title"], "owner_id": now["owner_id"], "version": now["version"], "date": today, "by_author": by_author}]
+        for f in (HERE / "mods").glob(f"{now['id']}/*.zip"):
+            f.unlink()
+        store(index)
+    push(change, f"{'Remove' if by_author else 'Pull'} {now['id']}")
+
+
+def withdraw(api, issue, today, push=push):
+    """People can take down their own mods, without waiting for the owner of this page."""
+    wanted = REMOVE.search(issue["body"] or "")
+    now = next((m for m in load()["mods"] if wanted and m["id"] == wanted[1] and m["owner_id"] == issue["user"]["id"]), None)
+    if now:
+        take_down(now, today, True, push)
+        api("POST", f"issues/{now['issue']}/comments", {"body": "This mod was taken off the list."})
+    api("POST", f"issues/{issue['number']}/comments", {"body": "Done. The mod is off the list." if now else "There is no mod of yours online with this name."})
+    api("PATCH", f"issues/{issue['number']}", {"state": "closed", "state_reason": "completed" if now else "not_planned"})
+
+
 def pull(api, number, today, push=push):
     """Take the mod of this issue off the list. The app warns everyone who has it."""
     fine = passed(api.comments(number))
@@ -201,14 +242,7 @@ def pull(api, number, today, push=push):
     if not now:
         return api("POST", f"issues/{number}/comments", {"body": "There is no mod online that belongs to this issue. Set the label on the issue where the mod was sent in."})
 
-    def change():
-        index = load()
-        index["mods"] = [m for m in index["mods"] if m["id"] != now["id"]]
-        index["pulled"] = [p for p in index["pulled"] if p["id"] != now["id"]] + [{"id": now["id"], "title": now["title"], "owner_id": now["owner_id"], "version": now["version"], "date": today}]
-        for f in (HERE / "mods").glob(f"{now['id']}/*.zip"):
-            f.unlink()
-        store(index)
-    push(change, f"Pull {now['id']}")
+    take_down(now, today, False, push)
     api("POST", f"issues/{number}/comments", {"body": "This mod was taken off the list."})
 
 
@@ -232,6 +266,8 @@ def main():
         number = int(event["inputs"]["number"])
         return tell(api, number, lambda: check(api, api("GET", f"issues/{number}")))
     number = event["issue"]["number"]
+    if event["action"] == "opened" and event["issue"]["title"].startswith("[Remove]"):
+        return tell(api, number, lambda: withdraw(api, event["issue"], today))
     if event["action"] != "labeled":
         return tell(api, number, lambda: check(api, event["issue"]))
     if event["sender"]["login"] != event["repository"]["owner"]["login"]:

@@ -1,4 +1,4 @@
-import hashlib, io, json, shutil, struct, subprocess, tempfile, unittest, zipfile
+import base64, hashlib, io, json, shutil, struct, subprocess, tempfile, unittest, zipfile
 from pathlib import Path
 from unittest import mock
 import mods_site as site, package
@@ -58,6 +58,22 @@ class T(unittest.TestCase):
         self.assertEqual(self.online(), {"jump": 2}); self.assertEqual([p.name for p in self.d.rglob("*.zip")], ["2.zip"])
         site.pull(self.api, 1, "2027-01-03", lambda change, message: change()); self.assertEqual(self.online(), {}); self.assertEqual(site.load()["pulled"][0]["id"], "jump"); self.assertEqual(list(self.d.rglob("*.zip")), [])
         self.api.send(3, BEN, pack(9)); self.check(3); self.assertIn("is taken", self.api.last(3).replace("&#45;", "-"))
+
+    def send_text(self, number, user, data, size=300):
+        t = base64.b64encode(data).decode(); parts = [t[i:i + size] for i in range(0, len(t), size)]; text = [f"<!-- unimod-file {i}/{len(parts)}\n{p}\n-->" for i, p in enumerate(parts, 1)]
+        self.api.issues[number] = {"number": number, "state": "open", "user": user, "body": "Hello\n\n" + text[0]}; self.api.said[number] = [{"user": user, "body": x} for x in text[1:]]; return parts
+
+    def test_sent_by_the_app(self):
+        data = pack(); self.assertGreater(len(self.send_text(1, ANNA, data)), 2); self.api.said[1].insert(0, {"user": BEN, "body": "<!-- unimod-file 2/3\nAAAA\n-->"})
+        self.check(1); self.assertIn("waiting for approval", self.api.last(1)); self.approve(1); self.assertEqual((self.d / "mods/jump/1.zip").read_bytes(), data)
+        self.send_text(2, ANNA, pack(2)); del self.api.said[2][0]; self.check(2); self.assertIn("missing", self.api.last(2))
+        self.send_text(3, ANNA, pack(2)); self.check(3); self.api.said[3][0]["body"] = self.api.said[3][0]["body"].replace("A", "B"); self.approve(3); self.assertEqual(self.online(), {"jump": 1})
+
+    def test_only_the_author_can_take_a_mod_down(self):
+        self.send_text(1, ANNA, pack()); self.check(1); self.approve(1); now = lambda change, message: change()
+        ask = lambda n, user: (self.api.issues.update({n: {"number": n, "state": "open", "user": user, "body": "<!-- unimod-remove jump -->"}}), self.api.said.update({n: []}), site.withdraw(self.api, self.api.issues[n], "d", now))
+        ask(2, BEN); self.assertEqual(self.online(), {"jump": 1}); self.assertIn("no mod of yours", self.api.last(2)); ask(3, ANNA); self.assertEqual(self.online(), {})
+        self.assertTrue(site.load()["pulled"][0]["by_author"]); self.assertIn("taken off", self.api.last(1)); self.assertEqual({self.api.issues[n]["state"] for n in (2, 3)}, {"closed"}); self.assertEqual(list(self.d.rglob("*.zip")), [])
 
     def test_back_after_a_pull(self):
         self.api.send(1, ANNA, pack(2)); self.check(1); self.approve(1); site.pull(self.api, 1, "d", lambda change, message: change())

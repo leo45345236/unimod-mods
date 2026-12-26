@@ -26,7 +26,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
   decide:
-    if: github.event_name == 'issues' && github.event.action == 'labeled' && github.event.sender.login == github.repository_owner && contains(fromJSON('["approved", "pulled", "rejected"]'), github.event.label.name)
+    # the owner decides with a label; and everyone may take down their own mod (mods_site.py checks whose it is)
+    if: >-
+      github.event_name == 'issues' && (
+      (github.event.action == 'labeled' && github.event.sender.login == github.repository_owner && contains(fromJSON('["approved", "pulled", "rejected"]'), github.event.label.name)) ||
+      (github.event.action == 'opened' && startsWith(github.event.issue.title, '[Remove]') && github.event.sender.type == 'User'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
