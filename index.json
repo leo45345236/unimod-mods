@@ -1,13 +1,5 @@
 {
  "format": 1,
  "mods": [],
- "pulled": [
-  {
-   "id": "double-jump-test",
-   "title": "Double jump test",
-   "owner_id": 243845824,
-   "version": 1,
-   "date": "2026-12-26"
-  }
- ]
+ "pulled": []
 }
