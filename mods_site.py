@@ -65,6 +65,8 @@ def may_publish(index, info, user):
     """A mod belongs to the account that sent it first."""
     if any(p["id"] == info["id"] and p["owner_id"] != user["id"] for p in index["pulled"]):
         raise package.Bad(f"The id {info['id']} is taken. Give the mod another title.")
+    if any(p["id"] == info["id"] and info["version"] <= p["version"] for p in index["pulled"]):
+        raise package.Bad("This version was taken off the list. A new try needs a higher version.")
     old = next((m for m in index["mods"] if m["id"] == info["id"]), None)
     if old and old["owner_id"] != user["id"]:
         raise package.Bad(f"Someone else already has a mod with the id {info['id']}. Give yours another title.")

@@ -59,6 +59,11 @@ class T(unittest.TestCase):
         site.pull(self.api, 1, "2027-01-03", lambda change, message: change()); self.assertEqual(self.online(), {}); self.assertEqual(site.load()["pulled"][0]["id"], "jump"); self.assertEqual(list(self.d.rglob("*.zip")), [])
         self.api.send(3, BEN, pack(9)); self.check(3); self.assertIn("is taken", self.api.last(3).replace("&#45;", "-"))
 
+    def test_back_after_a_pull(self):
+        self.api.send(1, ANNA, pack(2)); self.check(1); self.approve(1); site.pull(self.api, 1, "d", lambda change, message: change())
+        self.api.send(2, ANNA, pack(2)); self.check(2); self.assertIn("taken off the list", self.api.last(2)); self.api.send(3, ANNA, pack(3)); self.check(3); self.approve(3)
+        self.assertEqual(self.online(), {"jump": 3}); self.assertEqual(site.load()["pulled"][0]["version"], 2)
+
     def test_others_and_old_versions(self):
         self.api.send(1, ANNA, pack(3)); self.check(1); self.approve(1)
         self.api.send(2, BEN, pack(4)); self.check(2); self.assertIn("Someone else", self.api.last(2)); self.api.send(3, ANNA, pack(3)); self.check(3); self.assertIn("higher version", self.api.last(3))
