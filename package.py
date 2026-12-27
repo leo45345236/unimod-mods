@@ -17,9 +17,18 @@ NOT_YOURS = re.compile(r"(assembly-csharp.*|gameassembly|unity(engine|player|\.)
                        r"|bepinex.*|melonloader.*|0harmony.*|harmonyxinterop|mono\.cecil.*|monomod.*|steam_api.*|steamworks.*|facepunch.*)\.dll", re.I)
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)
 PART = re.compile(r"[A-Za-z0-9_()\[\]+,'& -][A-Za-z0-9_.()\[\]+,'& -]*")      # no dot at the start: hidden files and .claude
+LICENCE = re.compile(r"(licen[cs]e|notice|copying|third.?party)[^/]*\.(txt|md)", re.I)
 AI_FILES = {"claude.md", "agents.md", "gemini.md"}      # an AI could take these for orders
 SECRET = re.compile(rb"gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{40}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32}|xai-[A-Za-z0-9]{40}|AKIA[A-Z0-9]{16}"
-                    rb"|-----BEGIN [A-Z ]*PRIVATE KEY|discord(?:app)?\.com/api/webhooks/\d+")
+                    rb"|glpat-[A-Za-z0-9_-]{20}|xox[abprs]-[A-Za-z0-9-]{20}|hf_[A-Za-z0-9]{30}|AIza[A-Za-z0-9_-]{35}|[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}"
+                    rb"|-----BEGIN [A-Z ]*PRIVATE KEY|discord(?:app)?\.com/api/webhooks/\d+|https?://[^\s/:@\"']{1,60}:[^\s/@\"']{3,80}@")
+# these are only looked for in text and in DLLs, because pictures and sounds hold every short pattern by chance
+EMAIL = re.compile(rb"[A-Za-z0-9._%+-]{2,64}@((?:[A-Za-z0-9-]{1,60}\.){1,4}[A-Za-z]{2,10})(?![A-Za-z0-9])")
+NO_EMAIL = re.compile(rb"(users\.noreply\.github\.com|(.+\.)?example\.(com|org|net))", re.I)
+STEAM_ID = re.compile(rb"(?<!\d)7656119\d{10}(?!\d)")
+LETTER = rb"(?:[\w .()+&'-]|\xc3[\x80-\xbf])"
+FOLDER = re.compile(rb"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|/(?!/))(?:" + LETTER + rb"{1,60}(?:\\{1,2}|/)){1,12}" + LETTER + rb"{2,60}")
+USUAL = re.compile(rb"[a-z]:[\\/]+(program files|windows[\\/]|users[\\/]+(public|default)[\\/]|steam|(.*[\\/])?steamapps[\\/])", re.I)      # the same on every PC
 HOME = re.compile(rb"[\\/](?:users|home)[\\/]+([^\\/\x00-\x1f\"'<>|:*?]{1,64})[\\/]", re.I)
 # words in a DLL that the reviewer should know about. Harmless mods use some of them too.
 HINTS = {"can use the internet": (b"HttpClient", b"WebClient", b"HttpWebRequest", b"UnityWebRequest", b"TcpClient", b"UdpClient", b"System.Net.Sockets"),
@@ -51,8 +60,9 @@ def wide(data):
     return data[::2] + b"\n" + data[1::2]
 
 
-def private(data, names=()):
-    """Private things in a file: a home folder, one of `names` (this PC's user name), or a key."""
+def private(data, names=(), words=True, licence=False):
+    """Private things in a file: a home folder, one of `names` (this PC's user name and the like), or a key.
+    `words`: it is text or a DLL. `licence`: it is a licence of someone else's work, which may name them."""
     found = []
     for text in (data, wide(data)):
         for who in HOME.findall(text):
@@ -60,10 +70,49 @@ def private(data, names=()):
                 found.append("the folder of a Windows user")
         for n in names:
             if re.search(rb"(?<![a-z0-9])" + re.escape(n.lower().encode()) + rb"(?![a-z0-9])", text.lower()):
-                found.append("your Windows user name")
+                found.append("your name, or the name of your PC")
         if SECRET.search(text):
             found.append("something that looks like a password or key")
+        if words:
+            if any(not NO_EMAIL.fullmatch(e) for e in EMAIL.findall(text)) and not licence:
+                found.append("an e-mail address")
+            if STEAM_ID.search(text):
+                found.append("the number of a Steam account")
+            if any(not USUAL.match(m.group()) for m in FOLDER.finditer(text)):
+                found.append("the place of a folder on your PC")
     return list(dict.fromkeys(found))
+
+
+def without_notes(data):
+    """A PNG or JPG without the notes that cameras and paint programs hide in it: place, date, device, name.
+    None if it is damaged. Anything else comes back as it is."""
+    try:
+        if data[:4] == b"\x89PNG":
+            out, at = [data[:8]], 8
+            while True:
+                size, kind = struct.unpack_from(">I4s", data, at)
+                if at + size + 12 > len(data):
+                    return None
+                if kind not in (b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME"):
+                    out.append(data[at:at + size + 12])
+                at += size + 12
+                if kind == b"IEND":
+                    return b"".join(out)
+        if data[:2] == b"\xff\xd8":
+            out, at = [data[:2]], 2
+            while data[at + 1] != 0xDA:                 # from there on it is the picture itself
+                mark, size = struct.unpack_from(">xBH", data, at)
+                if data[at] != 0xFF or size < 2 or at + 2 + size > len(data):
+                    return None
+                part = data[at:at + 2 + size]
+                if mark != 0xFE and not 0xE1 <= mark <= 0xEF or part[4:15] == b"ICC_PROFILE" or mark == 0xEE:
+                    out.append(part)                    # 0xE2 with colours and 0xEE are needed to show it right
+                at += 2 + size
+            end = data.rfind(b"\xff\xd9")
+            return None if end < at else b"".join(out) + data[at:end + 2]
+    except (struct.error, IndexError):
+        return None
+    return data
 
 
 def managed(data):
@@ -82,7 +131,7 @@ def managed(data):
 def look(path, data, names=()):
     """What is wrong with one file."""
     kind, name = PurePosixPath(path).suffix.lower(), PurePosixPath(path).name
-    wrong = [f"{path} contains {p}." for p in private(data, names)]
+    wrong = [f"{path} contains {p}." for p in private(data, names, kind in TEXT or kind == ".dll", bool(LICENCE.match(name)))]
     if kind == ".dll":
         if NOT_YOURS.fullmatch(name):
             wrong.append(f"{path} belongs to the game or to the mod loader, so it can't be shared.")
@@ -92,6 +141,8 @@ def look(path, data, names=()):
         wrong.append(f"{path} is a program or archive with another name.")
     elif kind in MAGIC and not data.startswith(MAGIC[kind]):
         wrong.append(f"{path} is not what its name says.")
+    elif kind in (".png", ".jpg", ".jpeg") and without_notes(data) != data:
+        wrong.append(f"{path} is damaged." if without_notes(data) is None else f"{path} has hidden notes in it, for example where or when it was made.")
     elif kind in TEXT:
         try:
             if "\0" in data.decode("utf-8-sig"):
@@ -159,6 +210,9 @@ def read(data):
             entries = z.infolist()
             if len(entries) > MAX_FILES:
                 raise Bad(f"More than {MAX_FILES} files.")
+            plain = sum(76 + 2 * len(e.filename.encode()) + e.compress_size for e in entries) + 22
+            if z.comment or any(e.comment or e.extra for e in entries) or plain != len(data):
+                raise Bad("The package has hidden things in it that belong to no file.")
             files, total = {}, 0
             for e in entries:
                 if e.is_dir() or e.flag_bits & 1 or e.external_attr >> 28 not in (0, 8) or e.compress_type not in (0, 8):
