@@ -9,6 +9,7 @@ MAX_ZIP, MAX_UNPACKED, MAX_FILES, MAX_SOURCE = 25 * MB, 100 * MB, 400, 400_000
 LOADERS = {"BepInEx": ("BepInEx/plugins/",), "MelonLoader": ("Mods/", "Plugins/", "UserLibs/")}
 GAME_TYPES = {".dll", ".png", ".jpg", ".jpeg", ".wav", ".ogg", ".mp3", ".txt", ".md", ".json", ".xml", ".ini", ".cfg"}
 SOURCE_TYPES = {".cs", ".csproj", ".sln", ".props", ".targets", ".md", ".txt", ".json", ".xml"}
+PICTURE, MAX_PICTURE, MAX_SIDE = "picture.jpg", 300_000, 1600         # what the Community tab shows. It never goes into a game
 TEXT = SOURCE_TYPES | {".ini", ".cfg"}
 MAGIC = {".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",), ".wav": (b"RIFF",), ".ogg": (b"OggS",),
          ".mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")}
@@ -115,6 +116,20 @@ def without_notes(data):
     return data
 
 
+def jpg_size(data):
+    """(width, height) of a JPG, or None."""
+    try:
+        at = 2
+        while data[at] == 0xFF and data[at + 1] != 0xDA:
+            if 0xC0 <= data[at + 1] <= 0xCF and data[at + 1] not in (0xC4, 0xC8, 0xCC):
+                height, width = struct.unpack_from(">HH", data, at + 5)
+                return width, height
+            at += 2 + struct.unpack_from(">H", data, at + 2)[0]
+    except (struct.error, IndexError):
+        pass
+    return None
+
+
 def managed(data):
     """True for a normal .NET DLL. Other DLLs can't be looked into, so they aren't allowed."""
     try:
@@ -143,6 +158,8 @@ def look(path, data, names=()):
         wrong.append(f"{path} is not what its name says.")
     elif kind in (".png", ".jpg", ".jpeg") and without_notes(data) != data:
         wrong.append(f"{path} is damaged." if without_notes(data) is None else f"{path} has hidden notes in it, for example where or when it was made.")
+    elif path == PICTURE and (len(data) > MAX_PICTURE or not (size := jpg_size(data)) or not 0 < min(size) <= max(size) <= MAX_SIDE):
+        wrong.append("The picture is too large or damaged.")
     elif kind in TEXT:
         try:
             if "\0" in data.decode("utf-8-sig"):
@@ -186,6 +203,8 @@ def check_path(path, info):
     """Whether a file may be where it is in the package."""
     if why := bad_path(path):
         return f"{path[:100]!r} {why}."
+    if path == PICTURE:
+        return None
     top, _, rest = path.partition("/")
     kind = PurePosixPath(path).suffix.lower()
     if top == "game":

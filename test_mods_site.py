@@ -13,9 +13,13 @@ def dll(extra=b""):
     return bytes(head) + extra
 
 
-def pack(version=1, extra=b"", **info):
+# a grey JPG of 16 x 9
+JPG = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAJABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAooooA/9k=")
+
+
+def pack(version=1, extra=b"", more={}, **info):
     return package.build({"id": "jump", "title": "Jump", "summary": "Jump higher.", "how": "", "version": version, "license": "MIT", "game": {"name": "G", "appid": 5},
-                          "loader": {"name": "MelonLoader", "version": "0.7.3.0"}, **info}, {"game/Mods/Jump.dll": dll(extra), "source/Jump.cs": b"class Jump {}"})
+                          "loader": {"name": "MelonLoader", "version": "0.7.3.0"}, **info}, {"game/Mods/Jump.dll": dll(extra), "source/Jump.cs": b"class Jump {}", **more})
 
 
 class GitHub:
@@ -68,6 +72,16 @@ class T(unittest.TestCase):
         self.check(1); self.assertIn("waiting for approval", self.api.last(1)); self.approve(1); self.assertEqual((self.d / "mods/jump/1.zip").read_bytes(), data)
         self.send_text(2, ANNA, pack(2)); del self.api.said[2][0]; self.check(2); self.assertIn("missing", self.api.last(2))
         self.send_text(3, ANNA, pack(2)); self.check(3); self.api.said[3][0]["body"] = self.api.said[3][0]["body"].replace("A", "B"); self.approve(3); self.assertEqual(self.online(), {"jump": 1})
+
+    def test_picture(self):
+        files = lambda: sorted(p.name for p in self.d.rglob("*.*") if p.name != "index.json"); now = lambda change, message: change()
+        self.send_text(1, ANNA, pack(more={"picture.jpg": JPG})); self.check(1); self.assertIn("Picture: yes", self.api.last(1)); self.approve(1); m = site.load()["mods"][0]
+        self.assertEqual((files(), m["picture"], m["files"]), (["1.jpg", "1.zip"], hashlib.sha256(JPG).hexdigest(), ["Mods/Jump.dll"])); self.assertEqual((self.d / "mods/jump/1.jpg").read_bytes(), JPG)
+        self.assertEqual((self.d / m["file"]).read_bytes(), pack()); self.assertEqual((m["sha256"], m["size"]), (hashlib.sha256(pack()).hexdigest(), len(pack())))       # the zip is as if there were no picture
+        self.send_text(2, ANNA, pack(2)); self.check(2); self.assertIn("Picture: none", self.api.last(2)); self.approve(2); self.assertEqual(files(), ["2.zip"]); self.assertNotIn("picture", site.load()["mods"][0])
+        self.send_text(3, ANNA, pack(3, more={"picture.jpg": JPG})); self.check(3); self.approve(3); site.pull(self.api, 3, "d", now); self.assertEqual(files(), [])
+        for bad in (b"", b"MZ", JPG + b"hidden", JPG[:40], JPG.replace(bytes([0, 9, 0, 16]), bytes([99, 9, 99, 16]))):
+            self.send_text(4, ANNA, pack(4, more={"picture.jpg": bad})); self.check(4); self.assertIn("go online yet", self.api.last(4))
 
     def test_only_the_author_can_take_a_mod_down(self):
         self.send_text(1, ANNA, pack()); self.check(1); self.approve(1); now = lambda change, message: change()

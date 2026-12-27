@@ -123,7 +123,8 @@ def report(info, files, hints, sha, old, size):
              f"**{plain(info['title'])}**, version {info['version']}, " + (f"update of version {old['version']}" if old else "new mod"), "",
              f"- Game: {plain(info['game']['name'])} (Steam {info['game']['appid']})", f"- Needs: {info['loader']['name']} {info['loader']['version']}",
              f"- What it does: {plain(info['summary'])}", f"- How to use it: {plain(info['how']) or 'not said'}", f"- License: {plain(info['license'])}",
-             f"- Checked by an AI before: {said}", f"- Size: {size / 1e6:.1f} MB, {len(mod)} files for the game, {len(code)} source files", "",
+             f"- Checked by an AI before: {said}", f"- Size: {size / 1e6:.1f} MB, {len(mod)} files for the game, {len(code)} source files",
+             "- Picture: " + ("yes. Look at it in the app before you approve this" if package.PICTURE in files else "none"), "",
              "**Look at this first:** this mod " + ", ".join(hints) + ". Many good mods do too, but it should fit the description." if hints else "Nothing unusual was found in the mod files.", "",
              "<details><summary>Files that go into the game</summary>", "", *[f"- {plain(p[5:])}" for p in mod], "", "</details>", "",
              "A virus scan and these checks can't find well hidden harmful code. This is not a promise that the mod is safe.", "",
@@ -190,20 +191,27 @@ def approve(api, number, today, push=push):
         if hashlib.sha256(data).hexdigest() != fine["sha256"]:
             raise package.Bad("The file is not the one that was checked.")
         files, info, hints = package.check(data)
+        shown = files.pop(package.PICTURE, None)
+        if shown:                                           # it lies next to the zip, so launchers before 1.2.0 can still install the mod
+            data = package.build(info, files)
+            files, info, hints = package.check(data)
 
         def change():
             index = load()
             may_publish(index, info, issue["user"])
             index["mods"] = [m for m in index["mods"] if m["id"] != info["id"]]
-            for f in (HERE / "mods").glob(f"{info['id']}/*.zip"):
+            for f in (HERE / "mods").glob(f"{info['id']}/*.*"):
                 f.unlink()
             path = f"mods/{info['id']}/{info['version']}.zip"
             (HERE / path).parent.mkdir(parents=True, exist_ok=True)
             (HERE / path).write_bytes(data)
+            if shown:
+                (HERE / path).with_suffix(".jpg").write_bytes(shown)
             keep = ("id", "title", "summary", "how", "version", "license", "game", "loader")
             index["mods"].append({**{k: info[k] for k in keep}, "ai": info.get("ai", ""), "owner": issue["user"]["login"], "owner_id": issue["user"]["id"], "approved": today,
-                                  "issue": number, "file": path, "size": len(data), "sha256": fine["sha256"], "hints": hints,
-                                  "files": [f["path"][5:] for f in info["files"] if f["path"].startswith("game/")]})
+                                  "issue": number, "file": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "hints": hints,
+                                  "files": [f["path"][5:] for f in info["files"] if f["path"].startswith("game/")],
+                                  **({"picture": hashlib.sha256(shown).hexdigest()} if shown else {})})
             store(index)
         push(change, f"Publish {info['id']} {info['version']}")
     except package.Bad as e:
@@ -218,7 +226,7 @@ def take_down(now, today, by_author, push):
         index = load()
         index["mods"] = [m for m in index["mods"] if m["id"] != now["id"]]
         index["pulled"] = [p for p in index["pulled"] if p["id"] != now["id"]] + [{"id": now["id"], "title": now["title"], "owner_id": now["owner_id"], "version": now["version"], "date": today, "by_author": by_author}]
-        for f in (HERE / "mods").glob(f"{now['id']}/*.zip"):
+        for f in (HERE / "mods").glob(f"{now['id']}/*.*"):
             f.unlink()
         store(index)
     push(change, f"{'Remove' if by_author else 'Pull'} {now['id']}")
